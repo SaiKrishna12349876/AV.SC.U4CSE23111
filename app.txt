@@ -1,0 +1,343 @@
+import type { Metadata } from "next";
+import ThemeRegistry from "@/components/ThemeRegistry";
+import { ReadProvider } from "@/context/ReadContext";
+
+export const metadata: Metadata = {
+  title: "Campus Notifications",
+  description: "Real-time campus notification platform",
+};
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en">
+      <body style={{ margin: 0, padding: 0 }}>
+        <ThemeRegistry>
+          <ReadProvider>{children}</ReadProvider>
+        </ThemeRegistry>
+      </body>
+    </html>
+  );
+}
+
+"use client";
+import { AppBar, Toolbar, Typography, Badge, Box } from "@mui/material";
+import NotificationsIcon from "@mui/icons-material/Notifications";
+
+interface NavBarProps {
+  unreadCount: number;
+}
+
+export default function NavBar({ unreadCount }: NavBarProps) {
+  return (
+    <AppBar position="sticky" sx={{ boxShadow: 1 }}>
+      <Toolbar>
+        <Typography variant="h6" sx={{ flexGrow: 1, fontWeight: 700 }}>
+          📢 Campus Notifications
+        </Typography>
+        <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
+          <Badge badgeContent={unreadCount} color="error">
+            <NotificationsIcon sx={{ color: "white" }} />
+          </Badge>
+        </Box>
+      </Toolbar>
+    </AppBar>
+  );
+}
+
+"use client";
+import { useEffect, useState, useCallback } from "react";
+import {
+  Box, Container, Typography, ToggleButtonGroup, ToggleButton,
+  Alert, Pagination, Button, Skeleton, Divider,
+  Paper, Stack,
+} from "@mui/material";
+import RefreshIcon from "@mui/icons-material/Refresh";
+import DoneAllIcon from "@mui/icons-material/DoneAll";
+import NavBar from "@/components/NavBar";
+import NotificationCard from "@/components/NotificationCard";
+import { fetchNotifications } from "@/lib/api";
+import { Notification, NotificationFilter } from "@/types/notification";
+import { useRead } from "@/context/ReadContext";
+
+const PAGE_SIZE = 10;
+
+export default function AllNotificationsPage() {
+  const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [filter, setFilter]   = useState<NotificationFilter>("All");
+  const [page, setPage]       = useState(1);
+  const [loading, setLoading] = useState(true);
+  const [error, setError]     = useState<string | null>(null);
+  const { markRead, markAllRead, isRead } = useRead();
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const params: Record<string, string> = {};
+      if (filter !== "All") params["notification_type"] = filter;
+      const data = await fetchNotifications(params);
+      setNotifications(data);
+      setPage(1);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Failed to load notifications");
+    } finally {
+      setLoading(false);
+    }
+  }, [filter]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const unreadCount = notifications.filter((n) => !isRead(n.ID)).length;
+
+  const paginated = notifications.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const totalPages = Math.ceil(notifications.length / PAGE_SIZE);
+
+  return (
+    <>
+      <NavBar unreadCount={unreadCount} />
+
+      <Container maxWidth="md" sx={{ py: 4 }}>
+        {/* Header */}
+        <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" alignItems={{ sm: "center" }} mb={3} gap={2}>
+          <Box>
+            <Typography variant="h4" gutterBottom>All Notifications</Typography>
+            <Typography variant="body2" color="text.secondary">
+              {notifications.length} total · {unreadCount} unread
+            </Typography>
+          </Box>
+
+          <Stack direction="row" gap={1}>
+            <Button
+              variant="outlined"
+              size="small"
+              startIcon={<DoneAllIcon />}
+              onClick={() => markAllRead(notifications.map((n) => n.ID))}
+              disabled={unreadCount === 0}
+            >
+              Mark all read
+            </Button>
+            <Button variant="outlined" size="small" startIcon={<RefreshIcon />} onClick={load}>
+              Refresh
+            </Button>
+          </Stack>
+        </Stack>
+
+        {/* Filter Tabs */}
+        <Paper sx={{ p: 1, mb: 3, display: "inline-flex" }}>
+          <ToggleButtonGroup
+            value={filter}
+            exclusive
+            onChange={(_, v) => v && setFilter(v)}
+            size="small"
+          >
+            {(["All", "Placement", "Result", "Event"] as NotificationFilter[]).map((f) => (
+              <ToggleButton key={f} value={f} sx={{ px: 2, textTransform: "capitalize" }}>
+                {f}
+              </ToggleButton>
+            ))}
+          </ToggleButtonGroup>
+        </Paper>
+
+        <Divider sx={{ mb: 2 }} />
+
+        {/* Content */}
+        {loading && (
+          <Box>
+            {[...Array(6)].map((_, i) => (
+              <Skeleton key={i} variant="rounded" height={80} sx={{ mb: 1.5 }} />
+            ))}
+          </Box>
+        )}
+
+        {error && (
+          <Alert severity="error" action={<Button size="small" onClick={load}>Retry</Button>}>
+            {error}
+          </Alert>
+        )}
+
+        {!loading && !error && notifications.length === 0 && (
+          <Alert severity="info">No notifications found for this filter.</Alert>
+        )}
+
+        {!loading && !error && paginated.map((n) => (
+          <NotificationCard
+            key={n.ID}
+            notification={n}
+            isRead={isRead(n.ID)}
+            onMarkRead={markRead}
+          />
+        ))}
+
+        {totalPages > 1 && (
+          <Box sx={{ display: "flex", justifyContent: "center", mt: 3 }}>
+            <Pagination
+              count={totalPages}
+              page={page}
+              onChange={(_, v) => { setPage(v); window.scrollTo({ top: 0, behavior: "smooth" }); }}
+              color="primary"
+              showFirstButton
+              showLastButton
+            />
+          </Box>
+        )}
+      </Container>
+    </>
+  );
+}
+
+"use client";
+import { useEffect, useState, useCallback } from "react";
+import {
+  Box, Container, Typography, Alert, Button,
+  Slider, Paper, Stack, Chip, Divider, Skeleton,
+} from "@mui/material";
+import StarIcon from "@mui/icons-material/Star";
+import RefreshIcon from "@mui/icons-material/Refresh";
+import DoneAllIcon from "@mui/icons-material/DoneAll";
+import NavBar from "@/components/NavBar";
+import NotificationCard from "@/components/NotificationCard";
+import { fetchNotifications, getTopN } from "@/lib/api";
+import { Notification } from "@/types/notification";
+import { useRead } from "@/context/ReadContext";
+
+export default function PriorityInboxPage() {
+  const [all, setAll]           = useState<Notification[]>([]);
+  const [topN, setTopN]         = useState<Notification[]>([]);
+  const [n, setN]               = useState<number>(10);
+  const [loading, setLoading]   = useState(true);
+  const [error, setError]       = useState<string | null>(null);
+  const { markRead, markAllRead, isRead } = useRead();
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await fetchNotifications();
+      setAll(data);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Failed to load notifications");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    if (all.length) setTopN(getTopN(all, n));
+  }, [all, n]);
+
+  const unreadCount = all.filter((x) => !isRead(x.ID)).length;
+  const topUnread   = topN.filter((x) => !isRead(x.ID)).length;
+
+  return (
+    <>
+      <NavBar unreadCount={unreadCount} />
+
+      <Container maxWidth="md" sx={{ py: 4 }}>
+        {/* Header */}
+        <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" alignItems={{ sm: "center" }} mb={3} gap={2}>
+          <Box>
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+              <StarIcon color="secondary" />
+              <Typography variant="h4">Priority Inbox</Typography>
+            </Box>
+            <Typography variant="body2" color="text.secondary" mt={0.5}>
+              Top {n} notifications ranked by type importance + recency
+            </Typography>
+          </Box>
+
+          <Stack direction="row" gap={1}>
+            <Button
+              variant="outlined"
+              size="small"
+              startIcon={<DoneAllIcon />}
+              onClick={() => markAllRead(topN.map((notif) => notif.ID))}
+              disabled={topUnread === 0}
+            >
+              Mark all read
+            </Button>
+            <Button variant="outlined" size="small" startIcon={<RefreshIcon />} onClick={load}>
+              Refresh
+            </Button>
+          </Stack>
+        </Stack>
+
+        {/* N Selector */}
+        <Paper sx={{ p: 3, mb: 3 }}>
+          <Typography variant="subtitle2" gutterBottom>
+            Show top <strong>{n}</strong> notifications
+          </Typography>
+          <Slider
+            value={n}
+            onChange={(_, v) => setN(v as number)}
+            min={5}
+            max={30}
+            step={5}
+            marks={[5, 10, 15, 20, 25, 30].map((v) => ({ value: v, label: String(v) }))}
+            valueLabelDisplay="auto"
+            color="secondary"
+            sx={{ mt: 1 }}
+          />
+        </Paper>
+
+        {/* Legend */}
+        <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", mb: 2 }}>
+          <Typography variant="caption" color="text.secondary" sx={{ mr: 1, alignSelf: "center" }}>
+            Priority weights:
+          </Typography>
+          <Chip label="Placement = 3" color="warning" size="small" />
+          <Chip label="Result = 2"    color="success" size="small" />
+          <Chip label="Event = 1"     color="info"    size="small" />
+          <Chip label="+ recency bonus [0–1]" variant="outlined" size="small" />
+        </Box>
+
+        <Divider sx={{ mb: 2 }} />
+
+        {/* Content */}
+        {loading && (
+          <Box>
+            {[...Array(6)].map((_, i) => (
+              <Skeleton key={i} variant="rounded" height={80} sx={{ mb: 1.5 }} />
+            ))}
+          </Box>
+        )}
+
+        {error && (
+          <Alert severity="error" action={<Button size="small" onClick={load}>Retry</Button>}>
+            {error}
+          </Alert>
+        )}
+
+        {!loading && !error && topN.length === 0 && (
+          <Alert severity="info">No notifications available.</Alert>
+        )}
+
+        {!loading && !error && topN.map((notif, idx) => (
+          <Box key={notif.ID} sx={{ display: "flex", alignItems: "flex-start", gap: 1 }}>
+            <Typography
+              variant="caption"
+              sx={{
+                mt: 2.5,
+                minWidth: 28,
+                fontWeight: 700,
+                color: idx < 3 ? "secondary.main" : "text.disabled",
+              }}
+            >
+              #{idx + 1}
+            </Typography>
+            <Box sx={{ flexGrow: 1 }}>
+              <NotificationCard
+                notification={notif}
+                isRead={isRead(notif.ID)}
+                onMarkRead={markRead}
+                showScore
+              />
+            </Box>
+          </Box>
+        ))}
+      </Container>
+    </>
+  );
+}
+
